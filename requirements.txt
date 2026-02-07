@@ -1,0 +1,7 @@
+Flask==3.0.0
+requests==2.31.0
+bech32==1.2.0
+coincurve==20.0.0
+gunicorn==21.2.0
+PyYAML==6.0.1
+pytest>=9.0

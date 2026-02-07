@@ -1,0 +1,116 @@
+id: btc-xpub-cost-basis
+title: "Cost Based"
+version: 0.5.0
+release-notes: |
+  ## 0.5.0-beta — Pre-launch release
+  - Fix Ghostfolio CSV export: SELL rows now use sale price (not cost basis)
+  - Fix CoinTracker CSV export: dates now in MM/DD/YYYY format per spec
+  - Add 58 new tests (148 total): CSV format verification, error handling, edge cases
+  - Security hardening: sanitize error messages, remove sensitive data from logs
+  - Align mempool port default with docker_entrypoint
+  - Update instructions for current feature set
+license: MIT
+wrapper-repo: "https://github.com/your-org/btc-xpub-cost-basis-startos"
+upstream-repo: "https://github.com/your-org/btc-xpub-cost-basis"
+support-site: "https://github.com/your-org/btc-xpub-cost-basis/issues"
+marketing-site: "https://github.com/your-org/btc-xpub-cost-basis"
+build: ["make"]
+description:
+  short: Bitcoin cost basis tracker via xpub
+  long: |
+    BTC xPub Cost Basis is a self-hosted tool for tracking Bitcoin cost basis
+    using configurable methods (HIFO, FIFO, or LIFO). Import single-sig or
+    multisig wallets by xpub, scan transactions via electrs, fetch historical
+    prices from mempool, and compute capital gains/losses for tax reporting.
+    Supports BIP48 P2WSH (native segwit) and BIP45 P2SH multisig with BIP67
+    deterministic key ordering. Auto-detects script type from derivation path.
+assets:
+  license: LICENSE
+  icon: icon.png
+  instructions: instructions.md
+main:
+  type: docker
+  image: main
+  entrypoint: "docker_entrypoint.sh"
+  args: []
+  mounts:
+    main: /data
+  gpu-acceleration: false
+hardware-requirements:
+  arch:
+    - x86_64
+    - aarch64
+health-checks:
+  api:
+    name: API
+    success-message: The API is reachable and responding
+    type: script
+config:
+  get:
+    type: script
+  set:
+    type: script
+properties:
+  type: script
+volumes:
+  main:
+    type: data
+interfaces:
+  main:
+    name: Web UI
+    description: Cost Basis Tracker Web Interface
+    lan-config:
+      443:
+        ssl: true
+        internal: 5000
+    ui: true
+    protocols:
+      - tcp
+      - http
+dependencies:
+  electrs:
+    version: ">=0.9.13 <1.0.0"
+    requirement:
+      type: "required"
+    description: Provides transaction and address data from the Bitcoin blockchain via Electrum protocol.
+  mempool:
+    version: ">=2.5.0 <4.0.0"
+    requirement:
+      type: "required"
+    description: Provides historical Bitcoin price data for cost basis calculations.
+backup:
+  create:
+    type: docker
+    image: compat
+    system: true
+    entrypoint: compat
+    args:
+      - duplicity
+      - create
+      - /mnt/backup
+      - /data
+    mounts:
+      BACKUP: "/mnt/backup"
+      main: "/data"
+  restore:
+    type: docker
+    image: compat
+    system: true
+    entrypoint: compat
+    args:
+      - duplicity
+      - restore
+      - /mnt/backup
+      - /data
+    mounts:
+      BACKUP: "/mnt/backup"
+      main: "/data"
+migrations:
+  from:
+    "*":
+      type: script
+      args: ["from"]
+  to:
+    "*":
+      type: script
+      args: ["to"]

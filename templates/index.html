@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cost Based - Bitcoin Cost Basis Tracker</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Cost Based</h1>
+            <p class="subtitle">Bitcoin Cost Basis Tracker</p>
+            <div class="privacy-badge">
+                <span class="privacy-icon">&#128274;</span>
+                <span class="privacy-text">100% Private &mdash; All data stays on your server. Powered by your own Bitcoin Core, Electrs, and Mempool. No external connections.</span>
+            </div>
+        </header>
+
+        <section class="add-wallet">
+            <h2>Add Wallet</h2>
+            <form id="add-wallet-form">
+                <div class="form-group">
+                    <label for="label">Label</label>
+                    <input type="text" id="label" name="label" placeholder="My Bitcoin Wallet" required>
+                </div>
+                <div class="form-group">
+                    <label>Wallet Type</label>
+                    <div class="wallet-type-toggle">
+                        <label class="toggle-option">
+                            <input type="radio" name="wallet_type" value="single" checked onchange="toggleWalletType()">
+                            <span>Single-sig</span>
+                        </label>
+                        <label class="toggle-option">
+                            <input type="radio" name="wallet_type" value="multisig" onchange="toggleWalletType()">
+                            <span>Multisig</span>
+                        </label>
+                    </div>
+                </div>
+                <div id="single-sig-fields">
+                    <div class="form-group">
+                        <label for="xpub">Extended Public Key (xpub/ypub/zpub)</label>
+                        <input type="text" id="xpub" name="xpub" placeholder="xpub6...">
+                    </div>
+                </div>
+                <div id="multisig-fields" style="display: none;">
+                    <div class="form-group">
+                        <label for="bsms-file">BSMS File (.bsms)</label>
+                        <p class="derivation-help">
+                            Upload a <strong>Bitcoin Secure Multisig Setup</strong> file exported from your wallet software (Sparrow, Nunchuk, etc.).
+                            This file contains all the information needed to set up your multisig wallet.
+                        </p>
+                        <input type="file" id="bsms-file" accept=".bsms,.txt" onchange="parseBsmsFile(this)">
+                    </div>
+                    <div id="bsms-preview" class="bsms-preview" style="display: none;">
+                        <h4>Wallet Configuration</h4>
+                        <div class="bsms-info">
+                            <div class="bsms-item">
+                                <span class="bsms-label">Type:</span>
+                                <span id="bsms-type"></span>
+                            </div>
+                            <div class="bsms-item">
+                                <span class="bsms-label">Script:</span>
+                                <span id="bsms-script"></span>
+                            </div>
+                            <div class="bsms-item">
+                                <span class="bsms-label">Cosigners:</span>
+                                <span id="bsms-cosigners"></span>
+                            </div>
+                            <div class="bsms-item">
+                                <span class="bsms-label">First Address:</span>
+                                <code id="bsms-address"></code>
+                            </div>
+                        </div>
+                    </div>
+                    <input type="hidden" id="bsms-content" name="bsms_content">
+                </div>
+                <button type="submit" class="btn btn-primary">Add Wallet</button>
+            </form>
+            <div id="form-message" class="message hidden"></div>
+        </section>
+
+        <section class="wallets">
+            <h2>Wallets</h2>
+            <div id="wallets-list" class="wallets-list">
+                <p class="loading">Loading wallets...</p>
+            </div>
+        </section>
+
+        <section id="results-section" class="results" style="display: none;">
+            <h2>Results</h2>
+            <div id="results-content"></div>
+        </section>
+
+        <section class="api-status">
+            <h2>System Status</h2>
+            <div id="status-info" class="status-info">
+                <p class="loading">Checking status...</p>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        const API_BASE = '/api';
+
+        function toggleWalletType() {
+            const walletType = document.querySelector('input[name="wallet_type"]:checked').value;
+            const singleFields = document.getElementById('single-sig-fields');
+            const multisigFields = document.getElementById('multisig-fields');
+
+            if (walletType === 'multisig') {
+                singleFields.style.display = 'none';
+                multisigFields.style.display = 'block';
+            } else {
+                singleFields.style.display = 'block';
+                multisigFields.style.display = 'none';
+            }
+        }
+
+        async function parseBsmsFile(input) {
+            const file = input.files[0];
+            if (!file) return;
+
+            const preview = document.getElementById('bsms-preview');
+            const bsmsContentInput = document.getElementById('bsms-content');
+
+            try {
+                const content = await file.text();
+                bsmsContentInput.value = content;
+
+                // Parse via API to validate and get preview
+                const response = await fetch(`${API_BASE}/parse-bsms`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ bsms_content: content })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Failed to parse BSMS file');
+                }
+
+                // Display preview
+                const scriptTypeMap = {
+                    'p2wsh': 'P2WSH (Native Segwit)',
+                    'p2sh-p2wsh': 'P2SH-P2WSH (Wrapped Segwit)',
+                    'p2sh': 'P2SH (Legacy)'
+                };
+
+                document.getElementById('bsms-type').textContent = `${data.m}-of-${data.n} Multisig`;
+                document.getElementById('bsms-script').textContent = scriptTypeMap[data.script_type] || data.script_type;
+                document.getElementById('bsms-cosigners').textContent = data.n;
+                document.getElementById('bsms-address').textContent = data.first_address || 'Not provided';
+
+                preview.style.display = 'block';
+            } catch (error) {
+                alert('Error parsing BSMS file: ' + error.message);
+                bsmsContentInput.value = '';
+                preview.style.display = 'none';
+            }
+        }
+
+        function addXpubField() {
+            const xpubList = document.getElementById('xpub-list');
+            const count = xpubList.querySelectorAll('.xpub-input-row').length;
+
+            if (count >= 15) {
+                alert('Maximum 15 cosigners allowed');
+                return;
+            }
+
+            const row = document.createElement('div');
+            row.className = 'xpub-input-row';
+            row.innerHTML = `
+                <input type="text" class="multisig-path" placeholder="m/48'/0'/0'/2'">
+                <input type="text" class="multisig-xpub" placeholder="Cosigner ${count + 1} xpub/Zpub...">
+                <button type="button" class="btn btn-small btn-danger remove-xpub" onclick="removeXpub(this)">-</button>
+            `;
+            xpubList.appendChild(row);
+            updateCosignerCount();
+        }
+
+        function removeXpub(button) {
+            const xpubList = document.getElementById('xpub-list');
+            const rows = xpubList.querySelectorAll('.xpub-input-row');
+
+            if (rows.length <= 2) {
+                alert('Multisig requires at least 2 cosigners');
+                return;
+            }
+
+            button.parentElement.remove();
+            updateCosignerCount();
+            updateXpubPlaceholders();
+        }
+
+        function updateCosignerCount() {
+            const xpubList = document.getElementById('xpub-list');
+            const count = xpubList.querySelectorAll('.xpub-input-row').length;
+            document.getElementById('total-cosigners').textContent = count;
+
+            // Update the notice about how many xpubs are needed
+            const noticeEl = document.getElementById('total-cosigners-notice');
+            if (noticeEl) {
+                noticeEl.textContent = count;
+            }
+
+            // Update M selector options
+            const mSelect = document.getElementById('required-sigs');
+            const currentM = parseInt(mSelect.value);
+            mSelect.innerHTML = '';
+            for (let i = 1; i <= count; i++) {
+                const option = document.createElement('option');
+                option.value = i;
+                option.textContent = i;
+                if (i === Math.min(currentM, count)) {
+                    option.selected = true;
+                }
+                mSelect.appendChild(option);
+            }
+
+            // Show/hide remove buttons (only show if more than 2)
+            const removeButtons = xpubList.querySelectorAll('.remove-xpub');
+            removeButtons.forEach(btn => {
+                btn.style.display = count > 2 ? 'inline-block' : 'none';
+            });
+        }
+
+        function applyPreset(presetType) {
+            const xpubList = document.getElementById('xpub-list');
+            const scriptTypeSelect = document.getElementById('script-type-override');
+
+            // Define presets
+            const presets = {
+                'bip48-p2wsh': {
+                    cosigners: 3,
+                    m: 2,
+                    paths: ["m/48'/0'/0'/2'", "m/48'/0'/0'/2'", "m/48'/0'/0'/2'"],
+                    scriptType: ''  // auto-detect
+                },
+                'bip48-p2sh-p2wsh': {
+                    cosigners: 3,
+                    m: 2,
+                    paths: ["m/48'/0'/0'/1'", "m/48'/0'/0'/1'", "m/48'/0'/0'/1'"],
+                    scriptType: ''
+                },
+                'bip45': {
+                    cosigners: 3,
+                    m: 2,
+                    paths: ["m/45'", "m/45'", "m/45'"],
+                    scriptType: 'p2sh'
+                },
+                'unchained': {
+                    cosigners: 3,
+                    m: 2,
+                    paths: ["m/45'/0/0/0", "m/45'/0'/0'/0", "m/45'/0'/0'/0"],  // Paths end at change level
+                    scriptType: 'p2sh',
+                    labels: ["Unchained Key", "Your Key 1", "Your Key 2"]
+                }
+            };
+
+            const preset = presets[presetType];
+            if (!preset) return;
+
+            // Clear existing rows and create new ones
+            xpubList.innerHTML = '';
+            for (let i = 0; i < preset.cosigners; i++) {
+                const row = document.createElement('div');
+                row.className = 'xpub-input-row';
+                const label = preset.labels ? preset.labels[i] : `Cosigner ${i + 1}`;
+                row.innerHTML = `
+                    <input type="text" class="multisig-path" placeholder="${preset.paths[i]}" value="${preset.paths[i]}">
+                    <input type="text" class="multisig-xpub" placeholder="${label} xpub...">
+                    <button type="button" class="btn btn-small btn-danger remove-xpub" onclick="removeXpub(this)">-</button>
+                `;
+                xpubList.appendChild(row);
+            }
+
+            // Set M value
+            document.getElementById('required-sigs').value = preset.m;
+
+            // Set script type
+            if (scriptTypeSelect) {
+                scriptTypeSelect.value = preset.scriptType;
+            }
+
+            updateCosignerCount();
+        }
+
+        function updateXpubPlaceholders() {
+            const inputs = document.querySelectorAll('.multisig-xpub');
+            inputs.forEach((input, idx) => {
+                input.placeholder = `Cosigner ${idx + 1} xpub...`;
+            });
+        }
+
+        async function loadWallets() {
+            const container = document.getElementById('wallets-list');
+            try {
+                const response = await fetch(`${API_BASE}/wallets`);
+                const wallets = await response.json();
+
+                if (wallets.length === 0) {
+                    container.innerHTML = '<p class="empty">No wallets added yet. Add one above to get started.</p>';
+                    return;
+                }
+
+                container.innerHTML = wallets.map(wallet => {
+                    const walletType = wallet.wallet_type || 'single';
+                    const typeLabel = walletType === 'multisig' ? 'Multisig' : 'Single-sig';
+                    let configInfo = '';
+                    if (walletType === 'multisig' && wallet.multisig_config) {
+                        const config = typeof wallet.multisig_config === 'string'
+                            ? JSON.parse(wallet.multisig_config)
+                            : wallet.multisig_config;
+                        const scriptType = config.script_type ? `, ${config.script_type.toUpperCase()}` : '';
+                        configInfo = ` (${config.m}-of-${config.n}${scriptType})`;
+                    }
+                    return `
+                    <div class="wallet-card" data-id="${wallet.id}" data-type="${walletType}">
+                        <div class="wallet-info">
+                            <h3>${escapeHtml(wallet.label)}</h3>
+                            <p class="wallet-meta">
+                                ID: ${wallet.id} |
+                                Type: ${typeLabel}${configInfo} |
+                                Created: ${formatDate(wallet.created_at)}
+                                ${wallet.last_scanned ? ` | Last scanned: ${formatDate(wallet.last_scanned)}` : ''}
+                            </p>
+                        </div>
+                        <div class="wallet-actions">
+                            <button class="btn btn-small btn-primary" onclick="scanWallet(${wallet.id}, '${walletType}')">Scan</button>
+                            <button class="btn btn-small btn-secondary" onclick="computeCostBasis(${wallet.id})">Cost Basis</button>
+                            <button class="btn btn-small btn-danger" onclick="deleteWallet(${wallet.id})">Delete</button>
+                        </div>
+                    </div>
+                `}).join('');
+            } catch (error) {
+                container.innerHTML = `<p class="error">Failed to load wallets: ${error.message}</p>`;
+            }
+        }
+
+        async function addWallet(event) {
+            event.preventDefault();
+            const form = event.target;
+            const messageEl = document.getElementById('form-message');
+            const submitBtn = form.querySelector('button[type="submit"]');
+
+            const label = form.label.value.trim();
+            const walletType = document.querySelector('input[name="wallet_type"]:checked').value;
+
+            if (!label) {
+                showMessage(messageEl, 'Please enter a wallet label.', 'error');
+                return;
+            }
+
+            let payload = { label };
+
+            if (walletType === 'multisig') {
+                const bsmsContent = document.getElementById('bsms-content').value;
+
+                if (!bsmsContent) {
+                    showMessage(messageEl, 'Please upload a BSMS file.', 'error');
+                    return;
+                }
+
+                payload.wallet_type = 'multisig';
+                payload.bsms_content = bsmsContent;
+            } else {
+                const xpub = form.xpub.value.trim();
+                if (!xpub) {
+                    showMessage(messageEl, 'Please enter an xpub.', 'error');
+                    return;
+                }
+                payload.xpub = xpub;
+            }
+
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Adding...';
+
+            try {
+                const response = await fetch(`${API_BASE}/wallets`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Failed to add wallet');
+                }
+
+                showMessage(messageEl, `Wallet "${label}" added successfully!`, 'success');
+                form.reset();
+                // Reset multisig fields to default state
+                document.getElementById('single-sig-fields').style.display = 'block';
+                document.getElementById('multisig-fields').style.display = 'none';
+                resetMultisigFields();
+                loadWallets();
+            } catch (error) {
+                showMessage(messageEl, error.message, 'error');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Add Wallet';
+            }
+        }
+
+        function resetMultisigFields() {
+            // Reset BSMS file input and preview
+            const bsmsFile = document.getElementById('bsms-file');
+            if (bsmsFile) {
+                bsmsFile.value = '';
+            }
+            const bsmsContent = document.getElementById('bsms-content');
+            if (bsmsContent) {
+                bsmsContent.value = '';
+            }
+            const bsmsPreview = document.getElementById('bsms-preview');
+            if (bsmsPreview) {
+                bsmsPreview.style.display = 'none';
+            }
+        }
+
+        function selectMethod() {
+            return new Promise((resolve) => {
+                const modal = document.createElement('div');
+                modal.className = 'modal-overlay';
+                modal.innerHTML = `
+                    <div class="modal">
+                        <h3>Select Cost Basis Method</h3>
+                        <div class="method-buttons">
+                            <button class="btn btn-method" data-method="HIFO">
+                                <strong>HIFO</strong>
+                                <span>Highest-In, First-Out</span>
+                            </button>
+                            <button class="btn btn-method" data-method="FIFO">
+                                <strong>FIFO</strong>
+                                <span>First-In, First-Out</span>
+                            </button>
+                            <button class="btn btn-method" data-method="LIFO">
+                                <strong>LIFO</strong>
+                                <span>Last-In, First-Out</span>
+                            </button>
+                        </div>
+                        <button class="btn btn-cancel">Cancel</button>
+                    </div>
+                `;
+                document.body.appendChild(modal);
+
+                modal.querySelectorAll('.btn-method').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        document.body.removeChild(modal);
+                        resolve(btn.dataset.method);
+                    });
+                });
+
+                modal.querySelector('.btn-cancel').addEventListener('click', () => {
+                    document.body.removeChild(modal);
+                    resolve(null);
+                });
+
+                modal.addEventListener('click', (e) => {
+                    if (e.target === modal) {
+                        document.body.removeChild(modal);
+                        resolve(null);
+                    }
+                });
+            });
+        }
+
+        async function computeCostBasis(id) {
+            const method = await selectMethod();
+            if (!method) return;
+
+            const card = document.querySelector(`.wallet-card[data-id="${id}"]`);
+            const btn = card?.querySelector('.btn-secondary');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Computing...';
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/wallets/${id}/cost-basis`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ method })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Failed to compute cost basis');
+                }
+
+                // Store data for CSV export (include wallet label for privacy-safe CSV)
+                const walletLabel = card?.querySelector('h3')?.textContent || 'Wallet';
+                data.walletLabel = walletLabel;
+                window.lastCostBasisData = data;
+
+                // Render results in UI
+                showCostBasisResults(data);
+            } catch (error) {
+                alert(`Cost basis error: ${error.message}`);
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = 'Cost Basis';
+                }
+            }
+        }
+
+        async function scanWallet(id, walletType) {
+            const card = document.querySelector(`.wallet-card[data-id="${id}"]`);
+            const scanBtn = card?.querySelector('.btn-primary');
+            let payload = {};
+
+            if (scanBtn) {
+                scanBtn.disabled = true;
+                scanBtn.textContent = 'Scanning...';
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/wallets/${id}/scan`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Failed to scan wallet');
+                }
+
+                // Show scan results in the results section
+                showScanResults(data);
+                loadWallets();
+            } catch (error) {
+                alert(`Scan error: ${error.message}`);
+            } finally {
+                if (scanBtn) {
+                    scanBtn.disabled = false;
+                    scanBtn.textContent = 'Scan';
+                }
+            }
+        }
+
+        function showScanResults(data) {
+            const resultsSection = document.getElementById('results-section');
+            const resultsContent = document.getElementById('results-content');
+
+            const typeInfo = data.wallet_type === 'multisig' ? 'Multisig' : 'Single-sig';
+            resultsContent.innerHTML = `
+                <h3>Scan Complete (${typeInfo})</h3>
+                <div class="results-summary">
+                    <div class="result-item">
+                        <span class="result-label">Addresses Found:</span>
+                        <span class="result-value">${data.used_addresses}</span>
+                    </div>
+                    <div class="result-item">
+                        <span class="result-label">Transactions Found:</span>
+                        <span class="result-value">${data.transactions_found}</span>
+                    </div>
+                    <div class="result-item">
+                        <span class="result-label">Transactions Enriched:</span>
+                        <span class="result-value">${data.transactions_enriched}</span>
+                    </div>
+                </div>
+            `;
+            resultsSection.style.display = 'block';
+            resultsSection.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function showCostBasisResults(data) {
+            const resultsSection = document.getElementById('results-section');
+            const resultsContent = document.getElementById('results-content');
+            const s = data.summary;
+            const h = s.holdings || {};
+            const events = data.events || [];
+
+            // Format currency values
+            const fmt = (val) => (val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const fmtBtc = (val) => (val || 0).toFixed(8);
+            const gainClass = (val) => val >= 0 ? 'gain-positive' : 'gain-negative';
+
+            // Build transaction table rows
+            const txRows = events.map(e => `
+                <tr class="${e.type}">
+                    <td>${e.date || 'N/A'}</td>
+                    <td class="tx-type-${e.type}">${e.type}</td>
+                    <td class="btc-amount">${fmtBtc(e.amount_btc)}</td>
+                    <td>${fmt(e.cost_basis_fiat)}</td>
+                    <td>${fmt(e.proceeds_fiat)}</td>
+                    <td class="${gainClass(e.gain_fiat)}">${fmt(e.gain_fiat)}</td>
+                    <td class="txid" title="${e.txid}">${e.txid ? e.txid.substring(0, 12) + '...' : 'N/A'}</td>
+                </tr>
+            `).join('');
+
+            resultsContent.innerHTML = `
+                <h3>Cost Basis Report (${s.method})</h3>
+
+                <div class="results-grid">
+                    <div class="results-card holdings-card">
+                        <h4>Current Holdings</h4>
+                        <div class="holdings-grid">
+                            <div class="holding-item">
+                                <span class="holding-label">BTC Balance</span>
+                                <span class="holding-value btc">${fmtBtc(h.btc_balance)} BTC</span>
+                            </div>
+                            <div class="holding-item">
+                                <span class="holding-label">Total Acquisition Cost</span>
+                                <span class="holding-value">${fmt(h.total_acquisition_cost)} ${s.currency}</span>
+                            </div>
+                            <div class="holding-item">
+                                <span class="holding-label">Avg Cost per BTC</span>
+                                <span class="holding-value">${fmt(h.avg_cost_per_btc)} ${s.currency}</span>
+                            </div>
+                            <div class="holding-item">
+                                <span class="holding-label">Current BTC Price</span>
+                                <span class="holding-value">${fmt(h.current_price)} ${s.currency}</span>
+                            </div>
+                            <div class="holding-item">
+                                <span class="holding-label">Current Value</span>
+                                <span class="holding-value highlight">${fmt(h.current_value)} ${s.currency}</span>
+                            </div>
+                            <div class="holding-item">
+                                <span class="holding-label">Unrealized Gain/Loss</span>
+                                <span class="holding-value ${gainClass(h.unrealized_gain)}">${fmt(h.unrealized_gain)} ${s.currency}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="results-card summary-card">
+                        <h4>Realized Gains (${s.method})</h4>
+                        <div class="summary-grid">
+                            <div class="summary-item">
+                                <span class="summary-label">Total BTC Received</span>
+                                <span class="summary-value">${fmtBtc(s.total_btc_received)} BTC</span>
+                            </div>
+                            <div class="summary-item">
+                                <span class="summary-label">Total BTC Spent</span>
+                                <span class="summary-value">${fmtBtc(s.total_btc_spent)} BTC</span>
+                            </div>
+                            <div class="summary-item">
+                                <span class="summary-label">Total Proceeds</span>
+                                <span class="summary-value">${fmt(s.total_proceeds_fiat)} ${s.currency}</span>
+                            </div>
+                            <div class="summary-item">
+                                <span class="summary-label">Cost Basis (sold)</span>
+                                <span class="summary-value">${fmt(s.total_cost_basis_fiat)} ${s.currency}</span>
+                            </div>
+                            <div class="summary-item">
+                                <span class="summary-label">Realized Gain/Loss</span>
+                                <span class="summary-value ${gainClass(s.total_gain_fiat)}">${fmt(s.total_gain_fiat)} ${s.currency}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="export-buttons">
+                    <button class="btn btn-small btn-secondary" onclick="exportCSV('cointracker')">Export CoinTracker CSV</button>
+                    <button class="btn btn-small btn-secondary" onclick="exportCSV('ghostfolio')">Export Ghostfolio CSV</button>
+                </div>
+
+                <h4>Transaction Details (${events.length} transactions)</h4>
+                <div class="table-wrapper">
+                    <table class="results-table">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Type</th>
+                                <th>Amount (BTC)</th>
+                                <th>Cost Basis</th>
+                                <th>Proceeds</th>
+                                <th>Gain/Loss</th>
+                                <th>TXID</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${txRows}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+
+            resultsSection.style.display = 'block';
+            resultsSection.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function convertDateToCoinTracker(dateStr) {
+            // Convert YYYY-MM-DD to MM/DD/YYYY for CoinTracker
+            if (!dateStr || dateStr.length < 10) return dateStr;
+            const parts = dateStr.substring(0, 10).split('-');
+            if (parts.length === 3) return `${parts[1]}/${parts[2]}/${parts[0]}`;
+            return dateStr;
+        }
+
+        function exportCSV(format) {
+            const data = window.lastCostBasisData;
+            if (!data) {
+                alert('No cost basis data available. Run Cost Basis first.');
+                return;
+            }
+
+            const events = data.events || [];
+            const s = data.summary;
+            let csv = '';
+            let filename = '';
+
+            // Use wallet label instead of txid/xpub for CPA-safe exports
+            const label = data.walletLabel || 'Wallet';
+
+            if (format === 'cointracker') {
+                // CoinTracker format: Date,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Tag
+                // CoinTracker requires MM/DD/YYYY date format
+                csv = 'Date,Received Quantity,Received Currency,Sent Quantity,Sent Currency,Fee Amount,Fee Currency,Tag\n';
+                events.forEach(e => {
+                    const date = convertDateToCoinTracker(e.date || '');
+                    if (e.type === 'receive') {
+                        csv += `${date},${e.amount_btc},BTC,,,,,${label}\n`;
+                    } else if (e.type === 'send') {
+                        csv += `${date},,,${e.amount_btc},BTC,,,${label}\n`;
+                    }
+                });
+                filename = `cost-basis-cointracker-${s.method}.csv`;
+            } else if (format === 'ghostfolio') {
+                // Ghostfolio format: Date,Symbol,Type,Quantity,Unit Price,Currency,Fee,Note
+                // Date stays YYYY-MM-DD. Unit Price = acquisition price for BUY, sale price for SELL.
+                csv = 'Date,Symbol,Type,Quantity,Unit Price,Currency,Fee,Note\n';
+                events.forEach(e => {
+                    const date = e.date || '';
+                    const type = e.type === 'receive' ? 'BUY' : 'SELL';
+                    // BUY: unit price = cost basis per BTC; SELL: unit price = proceeds per BTC
+                    const fiatValue = type === 'BUY' ? e.cost_basis_fiat : e.proceeds_fiat;
+                    const unitPrice = e.amount_btc > 0 ? (fiatValue / e.amount_btc).toFixed(2) : '0';
+                    csv += `${date},BTC,${type},${e.amount_btc},${unitPrice},${s.currency},0,${label}\n`;
+                });
+                filename = `cost-basis-ghostfolio-${s.method}.csv`;
+            }
+
+            // Download the CSV
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = filename;
+            link.click();
+            URL.revokeObjectURL(link.href);
+        }
+
+        async function deleteWallet(id) {
+            if (!confirm('Are you sure you want to delete this wallet? This will remove all associated data.')) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE}/wallets/${id}`, {
+                    method: 'DELETE'
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || 'Failed to delete wallet');
+                }
+
+                loadWallets();
+            } catch (error) {
+                alert(`Error: ${error.message}`);
+            }
+        }
+
+        async function checkStatus() {
+            const container = document.getElementById('status-info');
+            try {
+                const response = await fetch(`${API_BASE}/health`);
+                const status = await response.json();
+
+                container.innerHTML = `
+                    <div class="status-row">
+                        <span class="status-label">Overall:</span>
+                        <span class="status-value ${status.status === 'healthy' ? 'status-ok' : 'status-warn'}">${status.status}</span>
+                    </div>
+                    <div class="status-row">
+                        <span class="status-label">Electrs:</span>
+                        <span class="status-value ${status.electrs.ok ? 'status-ok' : 'status-error'}">
+                            ${status.electrs.ok ? 'Connected' : status.electrs.error || 'Disconnected'}
+                        </span>
+                    </div>
+                    <div class="status-row">
+                        <span class="status-label">Mempool:</span>
+                        <span class="status-value ${status.mempool.ok ? 'status-ok' : 'status-error'}">
+                            ${status.mempool.ok ? 'Connected' : status.mempool.error || 'Disconnected'}
+                        </span>
+                    </div>
+                `;
+            } catch (error) {
+                container.innerHTML = `<p class="error">Failed to check status: ${error.message}</p>`;
+            }
+        }
+
+        function showMessage(element, message, type) {
+            element.textContent = message;
+            element.className = `message ${type}`;
+            element.classList.remove('hidden');
+            setTimeout(() => element.classList.add('hidden'), 5000);
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function formatDate(timestamp) {
+            if (!timestamp) return 'Never';
+            // SQLite CURRENT_TIMESTAMP returns strings like "2026-02-06 18:19:07"
+            // Numeric timestamps need * 1000 for JS milliseconds
+            const date = typeof timestamp === 'string'
+                ? new Date(timestamp.replace(' ', 'T') + 'Z')
+                : new Date(timestamp * 1000);
+            if (isNaN(date.getTime())) return 'Unknown';
+            return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
+        }
+
+        // Initialize
+        document.getElementById('add-wallet-form').addEventListener('submit', addWallet);
+        loadWallets();
+        checkStatus();
+
+        // Refresh status every 30 seconds
+        setInterval(checkStatus, 30000);
+    </script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+venv/
+.venv/
+
+# Testing
+.pytest_cache/
+
+# Database
+*.db
+
+# Environment
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# Test artifacts
+*.bsms
+
+# Start9 build artifacts
+*.s9pk
+docker-images/
+scripts/*.js
